@@ -1,0 +1,2 @@
+practice.csv filter=lfs diff=lfs merge=lfs -text
+practicedata.csv filter=lfs diff=lfs merge=lfs -text
