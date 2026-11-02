@@ -127,6 +127,10 @@ def plot_roc_curves(y_true, scores_by_model):
     for model_name, scores in scores_by_model.items():
         fpr, tpr, _ = roc_curve(y_true, scores)
         roc_auc = auc(fpr, tpr)
+        fnr = 1 - tpr
+        eer_idx = np.argmin(np.abs(fpr - fnr))
+        eer = (fpr[eer_idx] + fnr[eer_idx]) / 2
+        print(f"{model_name}: AUC={roc_auc:.4f}  EER={eer:.4f}")
         plt.plot(fpr, tpr, label=f"{model_name} (AUC = {roc_auc:.3f})")
 
     plt.plot([0, 1], [0, 1], color='gray', linestyle='--', label="Random guess")
