@@ -1,12 +1,11 @@
 import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
 from tensorflow.keras.models import Model
 from tensorflow.keras.layers import Input, Dense
 from tensorflow.keras.optimizers import Adam
 from sklearn.ensemble import IsolationForest
-from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score, roc_curve, auc
+from preprocessing import prepare_dataset
 
 class AnomalyDetector:
     def __init__(self, input_dim, encoding_dims=(16, 8, 4), epochs=50, batch_size=32):
@@ -145,42 +144,7 @@ if __name__ == '__main__':
     # Seed for reproducibility
     np.random.seed(42)
 
-    FEATURE_COLS = ['cpu_usage', 'memory_usage', 'network_traffic',
-                     'power_consumption', 'num_executed_instructions',
-                     'execution_time', 'energy_efficiency']
-    CATEGORICAL_COLS = ['task_type', 'task_priority', 'task_status']
-
-    df = pd.read_csv('practicedata.csv')
-    df = df.dropna(subset=FEATURE_COLS + CATEGORICAL_COLS)
-
-    df = df.sample(n=100_000, random_state=42)
-
-    # One-hot encode the categorical columns
-    X_categorical = pd.get_dummies(df[CATEGORICAL_COLS], columns=CATEGORICAL_COLS).to_numpy(dtype=float)
-    X_numeric_raw = df[FEATURE_COLS].to_numpy(dtype=float)
-    n_numeric = X_numeric_raw.shape[1]
-
-    # 80% train (normal data), 20% held out for testing
-    n_train = int(len(df) * 0.8)
-
-    # Fit the scaler on training data only, to avoid leaking test data into it
-    scaler = MinMaxScaler()
-    X_train_numeric = scaler.fit_transform(X_numeric_raw[:n_train])
-    X_test_numeric = scaler.transform(X_numeric_raw[n_train:])
-
-    X_train = np.hstack([X_train_numeric, X_categorical[:n_train]])
-    X_test_normal = np.hstack([X_test_numeric, X_categorical[n_train:]])
-
-    # Fake some anomalies: copy a few normal test rows and add random values to it
-    n_anomalies = max(1, int(len(X_test_normal) * 0.05))
-    anomaly_idx = np.random.choice(len(X_test_normal), size=n_anomalies, replace=False)
-    X_anomaly = X_test_normal[anomaly_idx].copy()
-    X_anomaly[:, :n_numeric] += np.random.uniform(0.3, 0.6, size=(n_anomalies, n_numeric))
-
-    X_test = np.vstack([X_test_normal, X_anomaly])
-    # 0 = normal, 1 = fake anomaly
-    y_test = np.zeros(len(X_test), dtype=int)
-    y_test[len(X_test_normal):] = 1
+    X_train, X_test, y_test, scaler = prepare_dataset('system_telemetry_4d.csv')
 
     # Train both models on normal data only
     detector = AnomalyDetector(input_dim=X_train.shape[1], encoding_dims=(16, 8, 4), epochs=20, batch_size=256)
@@ -192,8 +156,6 @@ if __name__ == '__main__':
     ae_threshold = train_errors.mean() + 4 * train_errors.std()
     print(f"Autoencoder threshold set to {ae_threshold:.4f} "
           f"(train error mean={train_errors.mean():.4f}, std={train_errors.std():.4f})")
-
-    detector.plot_comparison(X_test, ae_threshold=ae_threshold, iforest_threshold=0.0)
 
     ae_anomalies, ae_errors = detector.detect_anomalies(X_test, ae_threshold)
     if_anomalies, if_scores = detector.detect_anomalies_iforest(X_test)
