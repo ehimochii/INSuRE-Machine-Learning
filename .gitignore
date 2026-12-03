@@ -1,0 +1,21 @@
+# Python bytecode caches
+__pycache__/
+*.pyc
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Generated figures (keep the folder itself via .gitkeep, ignore the images)
+expirements/figures/*
+!expirements/figures/.gitkeep
+
+# Editor/OS junk
+.vscode/
+.DS_Store
+Thumbs.db
+
+#data for now must compress
+data/
+
