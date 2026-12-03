@@ -16,6 +16,3 @@ expirements/figures/*
 .DS_Store
 Thumbs.db
 
-#data for now must compress
-data/
-
