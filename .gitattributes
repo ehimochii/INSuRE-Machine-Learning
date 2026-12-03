@@ -1,2 +1,5 @@
 practice.csv filter=lfs diff=lfs merge=lfs -text
 practicedata.csv filter=lfs diff=lfs merge=lfs -text
+data/Attacks/*.csv filter=lfs diff=lfs merge=lfs -text
+data/Normal/*.csv filter=lfs diff=lfs merge=lfs -text
+data/preliminary/*.csv filter=lfs diff=lfs merge=lfs -text
