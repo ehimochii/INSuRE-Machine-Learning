@@ -18,14 +18,14 @@ import numpy as np
 from rulechecker import build_baseline, matches_any_rule
 from autoencoder import Autoencoder
 from isolationforest import IsolationForestDetector
-from k8s_features import ML_FEATURE_COLS, load_normal_and_attack_state, fit_scaler, to_ml_features
+from k8s_features import ML_FEATURE_COLS, load_normal_and_attack_state, split_normal_state, fit_scaler, to_ml_features
 
 
-def train_ml_models(normal_state, epochs=20):
-    scaler = fit_scaler(normal_state)
-    X_train = to_ml_features(normal_state, scaler)
+def train_ml_models(normal_train, epochs=20, feature_cols=ML_FEATURE_COLS):
+    scaler = fit_scaler(normal_train, feature_cols)
+    X_train = to_ml_features(normal_train, scaler, feature_cols)
 
-    ae = Autoencoder(window_size=1, n_features=len(ML_FEATURE_COLS),
+    ae = Autoencoder(window_size=1, n_features=len(feature_cols),
                       encoding_dims=(4, 2), epochs=epochs, batch_size=64)
     ae.train(X_train)
 
@@ -40,8 +40,8 @@ def train_ml_models(normal_state, epochs=20):
     return ae, iforest, scaler, ae_threshold, train_errors, train_if_scores
 
 
-def ml_predict(ae, iforest, scaler, ae_threshold, state_df):
-    X = to_ml_features(state_df, scaler)
+def ml_predict(ae, iforest, scaler, ae_threshold, state_df, feature_cols=ML_FEATURE_COLS):
+    X = to_ml_features(state_df, scaler, feature_cols)
 
     errors = ae.reconstruction_error(X)
     ae_pred = (errors > ae_threshold).astype(int)
@@ -54,11 +54,11 @@ def ml_predict(ae, iforest, scaler, ae_threshold, state_df):
     return np.maximum(ae_pred, if_pred)
 
 
-def ml_score(ae, iforest, scaler, state_df, train_errors, train_if_scores):
+def ml_score(ae, iforest, scaler, state_df, train_errors, train_if_scores, feature_cols=ML_FEATURE_COLS):
     # A single continuous anomaly score (for ROC/AUC), instead of the
     # already-thresholded 0/1 from ml_predict. Same z-score fusion idea as
     # expirement_scorefusion.py: put both models on the same scale, then average.
-    X = to_ml_features(state_df, scaler)
+    X = to_ml_features(state_df, scaler, feature_cols)
     ae_errors = ae.reconstruction_error(X)
     if_scores = iforest.scores(X)
 
@@ -67,8 +67,9 @@ def ml_score(ae, iforest, scaler, state_df, train_errors, train_if_scores):
     return (ae_z + if_z) / 2
 
 
-def rules_predict(state_df, baseline):
-    return np.array([int(matches_any_rule(row, baseline)) for row in state_df.to_dict('records')])
+def rules_predict(state_df, baseline, include_process_creation_rule=True):
+    return np.array([int(matches_any_rule(row, baseline, include_process_creation_rule))
+                      for row in state_df.to_dict('records')])
 
 
 def combined_predict(rule_pred, ml_pred):
@@ -84,13 +85,16 @@ if __name__ == '__main__':
 
     baseline = build_baseline('data/Normal')
     normal_state, attack_state = load_normal_and_attack_state()
+    normal_train, normal_test = split_normal_state(normal_state)
 
-    ae, iforest, scaler, ae_threshold, train_errors, train_if_scores = train_ml_models(normal_state)
+    ae, iforest, scaler, ae_threshold, train_errors, train_if_scores = train_ml_models(normal_train)
 
-    y_true = np.array([0] * len(normal_state) + [1] * len(attack_state))
-    rule_pred = np.concatenate([rules_predict(normal_state, baseline),
+    # Evaluate only on normal rows the ML models never trained on, plus
+    # all of the attacks - never on normal_train itself
+    y_true = np.array([0] * len(normal_test) + [1] * len(attack_state))
+    rule_pred = np.concatenate([rules_predict(normal_test, baseline),
                                  rules_predict(attack_state, baseline)])
-    ml_pred = np.concatenate([ml_predict(ae, iforest, scaler, ae_threshold, normal_state),
+    ml_pred = np.concatenate([ml_predict(ae, iforest, scaler, ae_threshold, normal_test),
                                ml_predict(ae, iforest, scaler, ae_threshold, attack_state)])
     combined_pred = combined_predict(rule_pred, ml_pred)
 

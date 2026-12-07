@@ -33,20 +33,23 @@ class IsolationForestDetector:
 
 
 if __name__ == '__main__':
-    from k8s_features import load_normal_and_attack_state, fit_scaler, to_ml_features
+    from k8s_features import load_normal_and_attack_state, split_normal_state, fit_scaler, to_ml_features
     from evaluation import print_evaluation
 
     np.random.seed(42)
     normal_state, attack_state = load_normal_and_attack_state()
-    scaler = fit_scaler(normal_state)
+    # Train on one slice of normal data, test on a different slice plus the
+    # attacks - testing on the same rows it trained on would be leakage
+    normal_train, normal_test = split_normal_state(normal_state)
+    scaler = fit_scaler(normal_train)
 
-    X_train = to_ml_features(normal_state, scaler)
+    X_train = to_ml_features(normal_train, scaler)
     iforest = IsolationForestDetector(contamination=0.05)
     iforest.train(X_train)
 
-    # Real labels: every row in Normal/ is normal, every row in Attacks/ is an attack
-    y_true = np.array([0] * len(normal_state) + [1] * len(attack_state))
-    X_all = np.vstack([X_train, to_ml_features(attack_state, scaler)])
+    # Real labels: held-out normal rows are 0, every row in Attacks/ is 1
+    y_true = np.array([0] * len(normal_test) + [1] * len(attack_state))
+    X_all = np.vstack([to_ml_features(normal_test, scaler), to_ml_features(attack_state, scaler)])
     anomalies, scores = iforest.detect_anomalies(X_all)
     pred = np.zeros(len(X_all), dtype=int)
     pred[anomalies] = 1

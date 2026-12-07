@@ -1,0 +1,80 @@
+# Behavioral AI for Kubernetes Security
+
+INSuRE Fall 2026 - UMBC Group 4
+
+This project asks whether machine learning can catch Kubernetes attacks
+that a rules-only, signature-based detector (the kind described in the
+NSA/CISA Kubernetes Hardening Guide) would miss. We compare three
+detectors on the same real, labeled Kubernetes telemetry:
+
+- **Rules only** - checks each observation against the attacker patterns
+  listed in the NSA/CISA guide (privileged containers, unknown images,
+  anonymous accounts, resource spikes, etc).
+- **ML only** - an autoencoder and an Isolation Forest, both trained only
+  on normal behavior, fused into one anomaly score.
+- **Combined** - the rules run first; the ML models only get a vote on
+  the activity the rules didn't already flag.
+
+## Project layout
+
+```
+models/
+  rulechecker.py        Rule-based detector (NSA/CISA guide rules)
+  autoencoder.py         Autoencoder anomaly detector, standalone
+  isolationforest.py     Isolation Forest anomaly detector, standalone
+  k8s_features.py        Shared loading/scaling of k8s_state_metrics.csv
+                          features, used by autoencoder/isolationforest/KABD
+  KABD.py                 The combined detector (Kubernetes Anomaly &
+                          Behavioral Detector): rules first, ML on what's left
+  evaluation.py           Shared evaluation printing + ROC plotting
+
+expirements/
+  expirement_scorefusion.py  Experiments with different ways to combine
+                               the autoencoder + Isolation Forest scores
+                               (average / max / weighted fusion)
+  expirement_frameworks.py   Runs rules-only, ML-only, and combined side
+                               by side on the same data, and saves an ROC figure
+  figures/                    Saved output figures (e.g. ROC curves)
+
+data/
+  Attacks/    Real k8s telemetry collected during simulated attacks
+  Normal/     Real k8s telemetry collected during normal operation
+  preliminary/  Earlier validation data (not used by the current pipeline)
+```
+
+Each of `Attacks/` and `Normal/` has four csv files per row-type:
+`k8s_audit_events.csv` (API calls), `k8s_network_flows.csv` (network
+connections), `k8s_state_metrics.csv` (pod/container config + process
+metrics), and `k8s_syscalls.csv` (captured syscalls).
+
+## Setup
+
+Requires Python 3 with: `numpy`, `pandas`, `scikit-learn`, `tensorflow`,
+`matplotlib`.
+
+```
+pip install numpy pandas scikit-learn tensorflow matplotlib
+```
+
+The `data/` folder is tracked with [Git LFS](https://git-lfs.com/) because
+the csvs are too large for plain git. Run `git lfs install` once after
+cloning, then `git lfs pull` if the data files show up as small pointer
+files instead of their real contents.
+
+## Running it
+
+A `Makefile` wraps the common runs:
+
+```
+make rules          # rule-based detector only
+make scorefusion    # score-fusion experiments (autoencoder + Isolation Forest)
+make frameworks      # rules vs ML vs combined, side by side + ROC figure
+make combined        # just the combined detector (KABD)
+make autoencoder     # autoencoder by itself
+make isoforest        # Isolation Forest by itself
+make all              # everything above, in sequence
+make clean            # remove __pycache__ folders
+```
+
+Or run any script directly, e.g. `python models/rulechecker.py`, from the
+repo root.

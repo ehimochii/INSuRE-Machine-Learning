@@ -23,10 +23,12 @@ from sklearn.metrics import confusion_matrix, precision_score, recall_score, f1_
 ANONYMOUS_USERNAMES = {"system:anonymous", "anonymous"}
 TRUSTED_CRONJOB_ACCOUNTS = {"admin"}
 
-# A sustained spike here looks like cryptomining or a fork bomb. In the real
-# data, normal rows almost never go above 0.85 (max was ~1.10, but only
-# ~0.07% of normal rows cleared 0.85), while every attack row was above 0.89.
-PROCESS_CREATION_RATE_SPIKE = 0.85
+# A sustained spike here looks like cryptomining or a fork bomb. Instead of
+# a fixed number (which stopped making sense the moment the dataset
+# changed), the threshold is computed from the Normal data itself: average
+# process_creation_rate, plus some number of standard deviations, so it
+# always reflects whatever "normal" currently looks like.
+PROCESS_CREATION_RATE_STD_MULTIPLIER = 2
 
 # Processes involved in a login attempt (password checks, SSH sessions). A
 # burst of these in one minute looks like a brute-force attempt, not normal
@@ -65,11 +67,19 @@ def build_baseline(normal_dir='data/Normal'):
     known_mounts = set(zip(state['host_path'].dropna(), state['mount_path'].dropna()))
     known_privileged_pods = set(state[state['privileged'] == True]['pod_name'])
 
+    # Average process_creation_rate during normal operation, plus a few
+    # standard deviations - this is recomputed from whatever Normal data is
+    # currently loaded, so it stays correct even if the dataset changes.
+    rate_mean = state['process_creation_rate'].mean()
+    rate_std = state['process_creation_rate'].std()
+    process_creation_threshold = rate_mean + PROCESS_CREATION_RATE_STD_MULTIPLIER * rate_std
+
     return {
         'known_ips': known_ips,
         'known_images': known_images,
         'known_mounts': known_mounts,
         'known_privileged_pods': known_privileged_pods,
+        'process_creation_threshold': process_creation_threshold,
     }
 
 
@@ -126,13 +136,16 @@ def is_bad_volume_mount(event, baseline):
     return (host_path, mount_path) not in baseline['known_mounts']
 
 
-def is_high_process_creation(event, threshold=PROCESS_CREATION_RATE_SPIKE):
+def is_high_process_creation(event, baseline):
     # A sustained spike in new processes can mean cryptomining or a fork bomb
     rate = event.get('process_creation_rate')
-    return rate is not None and rate > threshold
+    return rate is not None and rate > baseline['process_creation_threshold']
 
 
-def matches_any_rule(event, baseline):
+def matches_any_rule(event, baseline, include_process_creation_rule=True):
+    # include_process_creation_rule exists for the ablation study: that one
+    # rule alone catches nearly every attack in data/Attacks, so turning it
+    # off is the only way to see what the rest of the ruleset can do without it.
     checks = [
         is_anonymous_account(event),
         is_untrusted_cronjob_change(event),
@@ -140,8 +153,9 @@ def matches_any_rule(event, baseline):
         is_privileged_container(event, baseline),
         is_unknown_image(event, baseline),
         is_bad_volume_mount(event, baseline),
-        is_high_process_creation(event),
     ]
+    if include_process_creation_rule:
+        checks.append(is_high_process_creation(event, baseline))
     return any(checks)
 
 

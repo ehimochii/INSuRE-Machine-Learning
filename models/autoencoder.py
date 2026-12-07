@@ -68,14 +68,18 @@ class Autoencoder:
 
 
 if __name__ == '__main__':
-    from k8s_features import ML_FEATURE_COLS, load_normal_and_attack_state, fit_scaler, to_ml_features
+    from k8s_features import (ML_FEATURE_COLS, load_normal_and_attack_state,
+                               split_normal_state, fit_scaler, to_ml_features)
     from evaluation import print_evaluation
 
     np.random.seed(42)
     normal_state, attack_state = load_normal_and_attack_state()
-    scaler = fit_scaler(normal_state)
+    # Train on one slice of normal data, test on a different slice plus the
+    # attacks - testing on the same rows it trained on would be leakage
+    normal_train, normal_test = split_normal_state(normal_state)
+    scaler = fit_scaler(normal_train)
 
-    X_train = to_ml_features(normal_state, scaler)
+    X_train = to_ml_features(normal_train, scaler)
     ae = Autoencoder(window_size=1, n_features=len(ML_FEATURE_COLS),
                       encoding_dims=(4, 2), epochs=20, batch_size=64)
     ae.train(X_train)
@@ -85,9 +89,9 @@ if __name__ == '__main__':
     print(f"Autoencoder threshold set to {threshold:.4f} "
           f"(train error mean={train_errors.mean():.4f}, std={train_errors.std():.4f})")
 
-    # Real labels: every row in Normal/ is normal, every row in Attacks/ is an attack
-    y_true = np.array([0] * len(normal_state) + [1] * len(attack_state))
-    X_all = np.vstack([X_train, to_ml_features(attack_state, scaler)])
+    # Real labels: held-out normal rows are 0, every row in Attacks/ is 1
+    y_true = np.array([0] * len(normal_test) + [1] * len(attack_state))
+    X_all = np.vstack([to_ml_features(normal_test, scaler), to_ml_features(attack_state, scaler)])
     anomalies, errors = ae.detect_anomalies(X_all, threshold)
     pred = np.zeros(len(X_all), dtype=int)
     pred[anomalies] = 1
